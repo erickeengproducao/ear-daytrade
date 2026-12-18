@@ -138,6 +138,9 @@ summary{cursor:pointer;font-weight:800;font-size:18px;min-height:44px;display:fl
     <label>Período ATR<input id="atrLen" type="number" min="1" value="14"></label>
     <label>Stop = ATR ×<input id="slm" type="number" step="0.1" min="0.1" value="1.5"></label>
     <label>Alvo = risco ×<input id="rr" type="number" step="0.1" min="0.1" value="2"></label>
+    <label>ADX mínimo (0 = desligado)<input id="adxMin" type="number" min="0" value="20"></label>
+    <label>Stop no 0x0 após (×risco, 0 = não)<input id="beAt" type="number" step="0.25" min="0" value="0"></label>
+    <label>Custo/spread por operação (pips)<input id="cost" type="number" step="0.1" min="0" value="0"></label>
     <label>Início (Brasília)<input id="s0" type="time" value="05:00"></label>
     <label>Fim (Brasília)<input id="s1" type="time" value="13:00"></label>
     <label style="display:flex;gap:8px;align-items:center"><input id="useTrend" type="checkbox" checked style="min-height:auto">Filtro da EMA de tendência</label>
@@ -146,6 +149,13 @@ summary{cursor:pointer;font-weight:800;font-size:18px;min-height:44px;display:fl
   </div>
   <p class="small">Compra: EMA rápida acima da lenta, preço acima da EMA de tendência e RSI acima do nível — o sinal sai no candle em que as três coisas ficam verdadeiras juntas, em qualquer ordem. Venda: o contrário. Os sinais só valem com o candle fechado.</p>
 </details>
+
+<section class="card" style="margin-top:14px">
+  <h2>Otimizar com os dados do gráfico</h2>
+  <p class="small">Testa 1.920 combinações de médias, filtros, stop e alvo nos candles carregados e mostra as que mais acertam. Use com preços ao vivo para o resultado valer.</p>
+  <button id="btnOpt" type="button" class="pri">Otimizar agora</button>
+  <div id="optOut" style="margin-top:12px"></div>
+</section>
 
 <details class="card" id="liveBox">
   <summary>Preços ao vivo e seus próprios dados</summary>
@@ -166,11 +176,11 @@ summary{cursor:pointer;font-weight:800;font-size:18px;min-height:44px;display:fl
 {
 const $=id=>document.getElementById(id);
 const BUY='#00a651',SELL='#d0021b';
-const S={src:'sample',bars:[],lastSig:null,fitDone:false};
+const S={src:'sample',bars:[],lastSig:null,fitDone:false,cache:{}};
 let chart,cs,lF,lS,lT,pls=[],timer=null;
 
 const num=id=>Math.max(+$(id).value||0,0);
-const params=()=>({fast:num('fast')||9,slow:num('slow')||21,trend:num('trend')||200,rsiLen:num('rsiLen')||14,rsiLvl:+$('rsiLvl').value||50,atrLen:num('atrLen')||14,slm:num('slm')||1.5,rr:num('rr')||2,useSess:$('useSess').checked,useTrend:$('useTrend').checked,mode:$('mode').value,exitRev:$('exitRev').checked,s0:hm($('s0').value),s1:hm($('s1').value)});
+const params=()=>({fast:num('fast')||9,slow:num('slow')||21,trend:num('trend')||200,rsiLen:num('rsiLen')||14,rsiLvl:+$('rsiLvl').value||50,atrLen:num('atrLen')||14,slm:num('slm')||1.5,rr:num('rr')||2,adxMin:+$('adxMin').value||0,beAt:+$('beAt').value||0,cost:+$('cost').value||0,useSess:$('useSess').checked,useTrend:$('useTrend').checked,mode:$('mode').value,exitRev:$('exitRev').checked,s0:hm($('s0').value),s1:hm($('s1').value)});
 function hm(v){const[h,m]=(v||'0:0').split(':').map(Number);return h*60+m}
 const sym=()=>{let o=$('symOther').value.trim().toUpperCase();if(/^(USOIL|WTI|XTIUSD|OIL)$/.test(o))o='WTI/USD';return o?(o.includes('/')||o.length!==6?o:o.slice(0,3)+'/'+o.slice(3)):$('sym').value};
 const px=()=>S.bars.length?S.bars[S.bars.length-1].close:1;
@@ -187,29 +197,54 @@ function atr(b,n){const tr=b.map((x,i)=>i?Math.max(x.high-x.low,Math.abs(x.high-
 function inSess(t,P){if(!P.useSess)return true;const d=new Date(t*1000),m=d.getUTCHours()*60+d.getUTCMinutes();return P.s0<=P.s1?(m>=P.s0&&m<P.s1):(m>=P.s0||m<P.s1)}
 
 // ---------- estratégia (igual ao indicador do TradingView) ----------
+function adx(b,n){const pd=[null],md=[null],tr=[null];for(let i=1;i<b.length;i++){const u=b[i].high-b[i-1].high,d=b[i-1].low-b[i].low;pd.push(u>d&&u>0?u:0);md.push(d>u&&d>0?d:0);tr.push(Math.max(b[i].high-b[i].low,Math.abs(b[i].high-b[i-1].close),Math.abs(b[i].low-b[i-1].close)))}const sp=rma(pd,n),sm=rma(md,n),st=rma(tr,n);return rma(sp.map((p,i)=>{if(p==null||sm[i]==null||!st[i])return null;const a=p/st[i],m=sm[i]/st[i];return a+m?100*Math.abs(a-m)/(a+m):0}),n)}
+const ind=(k,f)=>S.cache[k]??=f();
+
 function run(b,P,n){
-  const c=b.map(x=>x.close),F=ema(c,P.fast),L=ema(c,P.slow),T=ema(c,P.trend),R=rsi(c,P.rsiLen),A=atr(b,P.atrLen);
-  const trades=[];let cur=null;
-  const bull=i=>F[i]>L[i]&&(!P.useTrend||b[i].close>T[i])&&R[i]>P.rsiLvl;
-  const bear=i=>F[i]<L[i]&&(!P.useTrend||b[i].close<T[i])&&R[i]<P.rsiLvl;
+  const c=ind('c',()=>b.map(x=>x.close)),F=ind('e'+P.fast,()=>ema(c,P.fast)),L=ind('e'+P.slow,()=>ema(c,P.slow)),T=ind('e'+P.trend,()=>ema(c,P.trend)),R=ind('r'+P.rsiLen,()=>rsi(c,P.rsiLen)),A=ind('a'+P.atrLen,()=>atr(b,P.atrLen)),D=ind('d14',()=>adx(b,14));
+  const pp=pip(),trades=[];let cur=null;
+  const ok=i=>!P.adxMin||D[i]>=P.adxMin;
+  const bull=i=>F[i]>L[i]&&(!P.useTrend||b[i].close>T[i])&&R[i]>P.rsiLvl&&ok(i);
+  const bear=i=>F[i]<L[i]&&(!P.useTrend||b[i].close<T[i])&&R[i]<P.rsiLvl&&ok(i);
   for(let i=1;i<n;i++){
-    if([F[i],L[i],F[i-1],L[i-1],T[i],T[i-1],R[i],R[i-1],A[i]].some(v=>v==null))continue;
+    if(F[i]==null||L[i]==null||F[i-1]==null||L[i-1]==null||T[i]==null||T[i-1]==null||R[i]==null||R[i-1]==null||A[i]==null||(P.adxMin&&(D[i]==null||D[i-1]==null)))continue;
     const up=F[i]>L[i]&&F[i-1]<=L[i-1],dn=F[i]<L[i]&&F[i-1]>=L[i-1],x=b[i];
     const goBuy=P.mode==='cross'?up&&bull(i):bull(i)&&!bull(i-1);
     const goSell=P.mode==='cross'?dn&&bear(i):bear(i)&&!bear(i-1);
     if(cur){
       const d=cur.dir,hitSL=d>0?x.low<=cur.sl:x.high>=cur.sl,hitTP=d>0?x.high>=cur.tp:x.low<=cur.tp,rev=P.exitRev&&(d>0?dn:up);
-      const why=hitSL?'Stop':hitTP?'Alvo':rev?'Médias viraram':null;
-      if(why){const px=why==='Stop'?cur.sl:why==='Alvo'?cur.tp:x.close;Object.assign(cur,{xi:i,xt:x.time,xp:px,why,pips:(px-cur.entry)*d/pip()});trades.push(cur);cur=null}
+      const why=hitSL?(cur.be?'Stop no 0x0':'Stop'):hitTP?'Alvo':rev?'Médias viraram':null;
+      if(why){const px=hitSL?cur.sl:hitTP?cur.tp:x.close;Object.assign(cur,{xi:i,xt:x.time,xp:px,why,pips:(px-cur.entry)*d/pp-P.cost});trades.push(cur);cur=null}
+      else if(P.beAt>0&&!cur.be&&(d>0?x.high>=cur.entry+cur.risk*P.beAt:x.low<=cur.entry-cur.risk*P.beAt)){cur.sl=cur.entry;cur.be=true}
     }
     if(!cur&&inSess(x.time,P)){
       const r=A[i]*P.slm;
-      if(goBuy)cur={dir:1,i,t:x.time,entry:x.close,sl:x.close-r,tp:x.close+r*P.rr};
-      else if(goSell)cur={dir:-1,i,t:x.time,entry:x.close,sl:x.close+r,tp:x.close-r*P.rr};
+      if(goBuy)cur={dir:1,i,t:x.time,entry:x.close,risk:r,sl:x.close-r,tp:x.close+r*P.rr};
+      else if(goSell)cur={dir:-1,i,t:x.time,entry:x.close,risk:r,sl:x.close+r,tp:x.close-r*P.rr};
     }
   }
   return{F,L,T,trades,open:cur};
 }
+function stats(t){const w=t.filter(x=>x.pips>0),l=t.filter(x=>x.pips<0),g=w.reduce((s,x)=>s+x.pips,0),p=-l.reduce((s,x)=>s+x.pips,0);return{n:t.length,w:w.length,l:l.length,rate:t.length?w.length/t.length:0,pips:g-p,pf:p?g/p:g?99:0}}
+
+// ---------- otimizador ----------
+function optimize(){
+  const b=S.bars,n=S.src==='live'?b.length-1:b.length;
+  if(n<400){$('optOut').textContent='Preciso de pelo menos 400 candles no gráfico para testar.';return}
+  const base=params(),cut=b[Math.floor(n*0.7)].time,res=[];
+  for(const[fast,slow]of[[9,21],[5,13],[12,26],[20,50]])for(const mode of['align','cross'])for(const useTrend of[true,false])for(const adxMin of[0,20,25,30])for(const slm of[1,1.5,2,2.5])for(const rr of[0.5,0.75,1,1.5,2])for(const beAt of[0,0.5,1]){
+    const P={...base,fast,slow,mode,useTrend,adxMin,slm,rr,beAt},t=run(b,P,n).trades;
+    const tr=stats(t.filter(x=>x.t<cut)),te=stats(t.filter(x=>x.t>=cut));
+    if(tr.n>=8&&te.n>=3&&tr.pips>0)res.push({P,tr,te,all:stats(t)});
+  }
+  if(!res.length){$('optOut').textContent='Nenhuma combinação deu lucro nesse período. Tente outro ativo, outro tempo gráfico ou mais dados.';return}
+  res.sort((a,b)=>b.tr.rate-a.tr.rate||b.tr.pf-a.tr.pf);
+  S.opt=res.slice(0,10);
+  const pc=v=>Math.round(v*100)+'%',sg=v=>(v>=0?'+':'')+v.toFixed(1);
+  $('optOut').innerHTML='<p class="small">Testei '+(4*2*2*4*4*5*3)+' combinações. A escolha usa os primeiros 70% do gráfico (treino); a coluna "Teste" mostra como a mesma combinação foi nos 30% finais, que ela não viu. Confie mais em quem vai bem nos dois.</p><div class="scroll"><table><thead><tr><th>Configuração</th><th>Acerto treino</th><th>Acerto teste</th><th>Ops</th><th>Pips</th><th>Fator lucro</th><th></th></tr></thead><tbody>'+
+    S.opt.map((r,k)=>{const P=r.P;return'<tr><td>EMA '+P.fast+'/'+P.slow+(P.useTrend?' + tend.':'')+(P.adxMin?' · ADX≥'+P.adxMin:'')+' · stop '+P.slm+'×ATR · alvo '+P.rr+'×'+(P.beAt?' · 0x0 em '+P.beAt+'R':'')+(P.mode==='cross'?' · cruzamento':'')+'</td><td>'+pc(r.tr.rate)+'</td><td style="font-weight:800;color:'+(r.te.pips>=0?BUY:SELL)+'">'+pc(r.te.rate)+' ('+sg(r.te.pips)+')</td><td>'+r.all.n+'</td><td>'+sg(r.all.pips)+'</td><td>'+r.all.pf.toFixed(2)+'</td><td><button type="button" data-k="'+k+'">Usar</button></td></tr>'}).join('')+'</tbody></table></div>';
+}
+function applyOpt(P){$('fast').value=P.fast;$('slow').value=P.slow;$('mode').value=P.mode;$('useTrend').checked=P.useTrend;$('adxMin').value=P.adxMin;$('slm').value=P.slm;$('rr').value=P.rr;$('beAt').value=P.beAt;render();$('chartWrap').scrollIntoView({behavior:'smooth'})}
 
 // ---------- dados de exemplo ----------
 function sample(){
@@ -228,13 +263,25 @@ function sample(){
 }
 
 // ---------- preços ao vivo (Twelve Data) ----------
+const CRYPTO={'BTC/USD':'BTCUSDT','ETH/USD':'ETHUSDT','SOL/USD':'SOLUSDT','XRP/USD':'XRPUSDT','LTC/USD':'LTCUSDT'};
 async function live(){
+  const cb=CRYPTO[sym()];
+  if(cb){
+    $('srcTag').textContent='Buscando preços…';
+    try{
+      const iv={'1min':'1m','5min':'5m','15min':'15m','1h':'1h'}[$('tf').value];
+      const j=await (await fetch('https://data-api.binance.vision/api/v3/klines?symbol='+cb+'&interval='+iv+'&limit=1000')).json();
+      if(!Array.isArray(j))throw new Error(j.msg||'resposta inválida');
+      const changed=S.src!=='live';S.src='live';load(j.map(k=>({time:k[0]/1000-3*3600,open:+k[1],high:+k[2],low:+k[3],close:+k[4]})),changed);
+    }catch(e){$('srcTag').textContent='';msg('Não consegui buscar os preços de cripto: '+(e.message||e),SELL)}
+    return;
+  }
   const key=$('apikey').value.trim();
   if(!key){$('liveBox').open=true;$('apikey').focus();msg('Cole sua chave da Twelve Data para buscar preços ao vivo.',SELL);return}
   try{localStorage.setItem('ear_key',key)}catch(e){}
   $('srcTag').textContent='Buscando preços…';
   try{
-    const u='https://api.twelvedata.com/time_series?symbol='+encodeURIComponent(sym())+'&interval='+$('tf').value+'&outputsize=800&timezone=America/Sao_Paulo&apikey='+encodeURIComponent(key);
+    const u='https://api.twelvedata.com/time_series?symbol='+encodeURIComponent(sym())+'&interval='+$('tf').value+'&outputsize=2000&timezone=America/Sao_Paulo&apikey='+encodeURIComponent(key);
     const j=await (await fetch(u)).json();
     if(j.status!=='ok')throw new Error(j.message||'resposta inválida');
     const bars=j.values.map(v=>({time:wall(v.datetime),open:+v.open,high:+v.high,low:+v.low,close:+v.close})).reverse();
@@ -276,7 +323,7 @@ function initChart(){
   lF=ln('#1e88e5',1);lL=ln('#f57c00',1);lT=ln('#555555',2);
 }
 let lL;
-function load(bars,fresh){S.bars=bars;if(fresh)S.fitDone=false;render()}
+function load(bars,fresh){S.bars=bars;S.cache={};if(fresh)S.fitDone=false;render()}
 
 function render(){
   const b=S.bars;if(!b.length||!chart)return;
@@ -289,7 +336,7 @@ function render(){
   const mk=[];
   for(const t of all){
     mk.push(t.dir>0?{time:t.t,position:'belowBar',color:BUY,shape:'arrowUp',text:'COMPRA'}:{time:t.t,position:'aboveBar',color:SELL,shape:'arrowDown',text:'VENDA'});
-    if(t.xt)mk.push({time:t.xt,position:t.dir>0?'aboveBar':'belowBar',color:t.why==='Alvo'?BUY:t.why==='Stop'?SELL:'#e65100',shape:'circle',text:t.why==='Alvo'?'ALVO ✓':t.why==='Stop'?'STOP ✗':'SAÍDA'});
+    if(t.xt)mk.push({time:t.xt,position:t.dir>0?'aboveBar':'belowBar',color:t.why==='Alvo'?BUY:t.why==='Stop'?SELL:t.why==='Stop no 0x0'?'#555':'#e65100',shape:'circle',text:t.why==='Alvo'?'ALVO ✓':t.why==='Stop'?'STOP ✗':t.why==='Stop no 0x0'?'0x0':'SAÍDA'});
   }
   mk.sort((a,b)=>a.time-b.time);cs.setMarkers(mk);
   pls.forEach(p=>cs.removePriceLine(p));pls=[];
@@ -328,6 +375,8 @@ $('btnSample').addEventListener('click',()=>{S.src='sample';$('auto').checked=fa
 $('btnLive').addEventListener('click',()=>{try{ac=ac||new AudioContext()}catch(e){}live()});
 $('btnKey').addEventListener('click',()=>{try{ac=ac||new AudioContext()}catch(e){}live()});
 $('auto').addEventListener('change',setAuto);
+$('btnOpt').addEventListener('click',()=>{$('optOut').textContent='Testando…';setTimeout(optimize,30)});
+$('optOut').addEventListener('click',e=>{const k=e.target.dataset?.k;if(k!=null&&S.opt)applyOpt(S.opt[+k].P)});
 $('sym').addEventListener('change',()=>{$('symOther').value=''});
 for(const id of['sym','tf','symOther'])$(id).addEventListener('change',()=>{S.lastSig=null;if(S.src==='live')live();else if(S.src==='sample')load(sample(),true);else render()});
 document.querySelectorAll('#cfg input').forEach(e=>e.addEventListener('input',render));
