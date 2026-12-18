@@ -215,7 +215,7 @@ const ind=(k,f)=>S.cache[k]??=f();
 
 function run(b,P,n){
   const c=ind('c',()=>b.map(x=>x.close)),F=ind('e'+P.fast,()=>ema(c,P.fast)),L=ind('e'+P.slow,()=>ema(c,P.slow)),T=ind('e'+P.trend,()=>ema(c,P.trend)),R=ind('r'+P.rsiLen,()=>rsi(c,P.rsiLen)),A=ind('a'+P.atrLen,()=>atr(b,P.atrLen)),D=ind('d14',()=>adx(b,14)),DI=ind('di',()=>dmi(b,14)),M=ind('macd',()=>macd(c)),V=ind('v',()=>b.map(x=>x.vol||0)),VS=ind('vs',()=>sma(V,20)),AS=ind('as'+P.atrLen,()=>sma(A.map(v=>v??0),50)),hasVol=ind('hv',()=>V.some(v=>v>0));
-  const pp=pip(),trades=[];let cur=null;
+  const pp=pip(),trades=[];let cur=null,armB=false,armS=false;
   const RV=P.strat==='rev';
   const vOk=i=>(!P.useVol||!hasVol||V[i]>VS[i])&&(!P.volaMin||(AS[i]&&A[i]/AS[i]>=P.volaMin));
   const ok=i=>(!P.adxMin||D[i]>=P.adxMin)&&vOk(i);
@@ -228,8 +228,11 @@ function run(b,P,n){
   for(let i=1;i<n;i++){
     if(F[i]==null||L[i]==null||F[i-1]==null||L[i-1]==null||T[i]==null||T[i-1]==null||R[i]==null||R[i-1]==null||A[i]==null||(P.adxMin&&(D[i]==null||D[i-1]==null)))continue;
     const up=F[i]>L[i]&&F[i-1]<=L[i-1],dn=F[i]<L[i]&&F[i-1]>=L[i-1],x=b[i];
-    const goBuy=RV?rBuy(i):P.mode==='cross'?up&&bull(i):bull(i)&&!bull(i-1);
-    const goSell=RV?rSell(i):P.mode==='cross'?dn&&bear(i):bear(i)&&!bear(i-1);
+    // modo alinhamento: o sinal fica armado enquanto as condições valem, até poder entrar (horário, preço esticado)
+    if(!bull(i))armB=false;else if(!bull(i-1))armB=true;
+    if(!bear(i))armS=false;else if(!bear(i-1))armS=true;
+    const goBuy=RV?rBuy(i):P.mode==='cross'?up&&bull(i):armB;
+    const goSell=RV?rSell(i):P.mode==='cross'?dn&&bear(i):armS;
     if(cur){
       const d=cur.dir,hitSL=d>0?x.low<=cur.sl:x.high>=cur.sl,hitTP=d>0?x.high>=cur.tp:x.low<=cur.tp,rev=P.exitRev&&(RV?(d>0?goSell:goBuy):(d>0?dn:up)),rx=P.rsiExit&&(d>0?R[i]>=P.ob:R[i]<=P.os);
       const why=hitSL?(cur.tr?'Stop móvel':cur.be?'Stop no 0x0':'Stop'):hitTP?'Alvo':rx?'RSI no extremo':rev?(RV?'Sinal contrário':'Médias viraram'):null;
@@ -241,8 +244,8 @@ function run(b,P,n){
     }
     if(!cur&&inSess(x.time,P)&&(!P.stretch||Math.abs(x.close-L[i])<=P.stretch*A[i])){
       const r=A[i]*P.slm;
-      if(goBuy)cur={dir:1,i,t:x.time,entry:x.close,risk:r,sl:x.close-r,tp:P.rr>0?x.close+r*P.rr:Infinity};
-      else if(goSell)cur={dir:-1,i,t:x.time,entry:x.close,risk:r,sl:x.close+r,tp:P.rr>0?x.close-r*P.rr:-Infinity};
+      if(goBuy){armB=false;cur={dir:1,i,t:x.time,entry:x.close,risk:r,sl:x.close-r,tp:P.rr>0?x.close+r*P.rr:Infinity}}
+      else if(goSell){armS=false;cur={dir:-1,i,t:x.time,entry:x.close,risk:r,sl:x.close+r,tp:P.rr>0?x.close-r*P.rr:-Infinity}}
     }
   }
   return{F,L,T,trades,open:cur};
