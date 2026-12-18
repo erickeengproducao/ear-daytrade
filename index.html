@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EAR DayTrade</title>
+<meta name="claude:search" content="Painel web de sinais de day trade para forex: gráfico de candles brancos e pretos onde a barra de entrada fica verde (compra) ou vermelha (venda), com seta, stop e alvo. Mostra a operação aberta, o histórico de sinais e a taxa de acerto. Usa cruzamento de médias EMA 9/21 com filtro de tendência EMA 200, RSI e ATR, parecido com um indicador do TradingView.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffe3dc,#1c1512);--card:light-dark(#fff6f3,#2a201c);--ink:light-dark(#1a1817,#f3ece8);--mute:light-dark(#6b5f5a,#b3a69f);--line:light-dark(#efc9bf,#45352f);--teal:light-dark(#0d7680,#4fb3bc);--claret:light-dark(#990f3d,#e0507c);--buy:#00a651;--sell:#d0021b}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Libre Franklin",system-ui,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:0 16px 40px}
+h1,h2{font-weight:800;line-height:1.05;margin:0}
+h2{font-size:22px;margin-bottom:12px}
+button,select,input{font:inherit;font-size:16px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:6px 10px}
+button{cursor:pointer;font-weight:600}
+button.pri{background:var(--teal);color:#fff;border-color:var(--teal)}
+:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
+label{font-size:14px;color:var(--mute);display:grid;gap:4px}
+.small{font-size:13px;color:var(--mute)}
+pre,.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<style>
+header{padding:18px 0 12px;display:flex;flex-wrap:wrap;gap:12px;align-items:end;justify-content:space-between}
+header h1{font-size:clamp(32px,6vw,48px)}
+header p{margin:4px 0 0;color:var(--mute)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-bottom:10px}
+#banner{display:none;padding:12px 14px;border-radius:10px;color:#fff;font-weight:800;margin-bottom:10px}
+</style>
+<main>
+<header>
+  <div>
+    <h1>EAR DayTrade</h1>
+    <p>Onde entrar comprando e vendendo — barra verde é compra, vermelha é venda.</p>
+  </div>
+  <span id="srcTag" class="small"></span>
+</header>
+<div id="banner"></div>
+<div class="bar">
+  <label>Par<select id="sym"><option>EUR/USD</option><option>GBP/USD</option><option>USD/JPY</option><option>AUD/USD</option><option>USD/CAD</option><option>GBP/JPY</option><option>XAU/USD</option></select></label>
+  <label>Tempo gráfico<select id="tf"><option value="1min">1 min</option><option value="5min" selected>5 min</option><option value="15min">15 min</option><option value="1h">1 hora</option></select></label>
+  <button id="btnSample" type="button">Exemplo</button>
+  <button id="btnLive" class="pri" type="button">Preços ao vivo</button>
+  <label class="small" style="display:flex;align-items:center;gap:6px;min-height:44px"><input type="checkbox" id="auto" style="min-height:auto"> atualizar a cada minuto</label>
+</div>
+
+<style>
+#chartWrap{position:relative;border-radius:12px;overflow:hidden;border:1px solid var(--line)}
+#chart{height:min(62vh,560px);background:#e9ecef}
+.legend{position:absolute;left:10px;top:8px;z-index:3;display:flex;flex-wrap:wrap;gap:10px;font-size:13px;color:#222;background:rgba(233,236,239,.85);padding:4px 8px;border-radius:6px;pointer-events:none}
+.legend i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:4px}
+#loadMsg{position:absolute;inset:0;display:grid;place-items:center;color:#444}
+</style>
+<div id="chartWrap">
+  <div id="chart"><div id="loadMsg">Carregando gráfico…</div></div>
+  <div class="legend"><span><i style="background:#1e88e5"></i>EMA rápida</span><span><i style="background:#f57c00"></i>EMA lenta</span><span><i style="background:#555;height:4px"></i>EMA tendência</span></div>
+</div>
+<p id="sampleNote" class="small">Dados de exemplo gerados pela página, só para você ver como os sinais aparecem.</p>
+
+<style>
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px;margin-top:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+#status{font-size:clamp(26px,5vw,36px);font-weight:800;line-height:1.05;margin:4px 0 12px}
+.kv{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.kv div{font-size:13px;color:var(--mute)}
+.kv b{display:block;font-size:20px;color:var(--ink)}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.stats div{font-size:13px;color:var(--mute)}
+.stats b{display:block;font-size:30px;font-weight:800;color:var(--ink);line-height:1.1}
+.rate{height:10px;border-radius:5px;background:var(--sell);overflow:hidden;margin-top:12px}
+.rate span{display:block;height:100%;background:var(--buy)}
+</style>
+<div class="grid">
+  <section class="card">
+    <div class="small" id="trendTxt"></div>
+    <div id="status">—</div>
+    <div class="kv">
+      <div>Entrada<b id="kE">—</b></div>
+      <div>Stop<b id="kS" style="color:var(--sell)">—</b></div>
+      <div>Alvo<b id="kT" style="color:var(--buy)">—</b></div>
+    </div>
+    <p class="small" id="hint" style="margin:12px 0 0"></p>
+  </section>
+  <section class="card">
+    <h2>Resultado dos sinais no gráfico</h2>
+    <div class="stats">
+      <div>Operações<b id="sN">0</b></div>
+      <div>Taxa de acerto<b id="sR">—</b></div>
+      <div>Acertos / erros<b id="sWL">0 / 0</b></div>
+      <div>Total em pips<b id="sP">0</b></div>
+    </div>
+    <div class="rate"><span id="rateBar" style="width:0"></span></div>
+  </section>
+</div>
+
+<style>
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
+th{font-size:13px;color:var(--mute);font-weight:600}
+.tag{font-weight:800}
+</style>
+<section class="card" style="margin-top:14px">
+  <h2>Últimos sinais</h2>
+  <table class="stack"><thead><tr><th>Entrada</th><th>Tipo</th><th>Preço</th><th>Saída</th><th>Motivo</th><th>Pips</th></tr></thead><tbody id="rows"></tbody></table>
+</section>
+
+<style>
+details{margin-top:14px}
+summary{cursor:pointer;font-weight:800;font-size:18px;min-height:44px;display:flex;align-items:center}
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:10px}
+.form input{width:100%}
+</style>
+<details class="card" id="cfg">
+  <summary>Configurações da estratégia</summary>
+  <div class="form">
+    <label>EMA rápida<input id="fast" type="number" min="1" value="9"></label>
+    <label>EMA lenta<input id="slow" type="number" min="1" value="21"></label>
+    <label>EMA tendência<input id="trend" type="number" min="1" value="200"></label>
+    <label>Período RSI<input id="rsiLen" type="number" min="1" value="14"></label>
+    <label>Nível RSI<input id="rsiLvl" type="number" value="50"></label>
+    <label>Período ATR<input id="atrLen" type="number" min="1" value="14"></label>
+    <label>Stop = ATR ×<input id="slm" type="number" step="0.1" min="0.1" value="1.5"></label>
+    <label>Alvo = risco ×<input id="rr" type="number" step="0.1" min="0.1" value="2"></label>
+    <label>Início (Brasília)<input id="s0" type="time" value="05:00"></label>
+    <label>Fim (Brasília)<input id="s1" type="time" value="13:00"></label>
+    <label style="display:flex;gap:8px;align-items:center"><input id="useSess" type="checkbox" checked style="min-height:auto">Só sinais no horário</label>
+    <label style="display:flex;gap:8px;align-items:center"><input id="exitRev" type="checkbox" checked style="min-height:auto">Sair se as médias virarem</label>
+  </div>
+  <p class="small">Compra: EMA rápida cruza acima da lenta, preço acima da EMA de tendência e RSI acima do nível. Venda: o contrário. Os sinais só valem com o candle fechado.</p>
+</details>
+
+<details class="card" id="liveBox">
+  <summary>Preços ao vivo e seus próprios dados</summary>
+  <p>Para cotações reais, crie uma chave grátis em <a href="https://twelvedata.com/pricing" target="_blank" rel="noopener">twelvedata.com</a> (plano Basic) e cole abaixo. Ela fica salva só neste navegador.</p>
+  <div class="bar">
+    <label style="flex:1 1 260px">Chave da Twelve Data<input id="apikey" type="password" autocomplete="off" placeholder="cole sua chave aqui" style="width:100%"></label>
+    <button id="btnKey" type="button" class="pri">Salvar e buscar</button>
+  </div>
+  <p class="small">Dentro do Claude a página não pode acessar sites de cotação. Os preços ao vivo funcionam quando esta mesma página está hospedada fora, por exemplo no seu GitHub Pages.</p>
+  <label style="margin-top:10px">Ou abra um arquivo CSV (colunas: data, abertura, máxima, mínima, fechamento)<input id="csv" type="file" accept=".csv,text/csv"></label>
+</details>
+
+<p class="small" style="margin-top:18px">Sinal não é garantia de lucro. Teste em conta demo da Exness antes de usar dinheiro real.</p>
+</main>
+
+<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const BUY='#00a651',SELL='#d0021b';
+const S={src:'sample',bars:[],lastSig:null,fitDone:false};
+let chart,cs,lF,lS,lT,pls=[],timer=null;
+
+const num=id=>Math.max(+$(id).value||0,0);
+const params=()=>({fast:num('fast')||9,slow:num('slow')||21,trend:num('trend')||200,rsiLen:num('rsiLen')||14,rsiLvl:+$('rsiLvl').value||50,atrLen:num('atrLen')||14,slm:num('slm')||1.5,rr:num('rr')||2,useSess:$('useSess').checked,exitRev:$('exitRev').checked,s0:hm($('s0').value),s1:hm($('s1').value)});
+function hm(v){const[h,m]=(v||'0:0').split(':').map(Number);return h*60+m}
+const sym=()=>$('sym').value;
+const dec=()=>/JPY/.test(sym())?3:/XAU/.test(sym())?2:5;
+const pip=()=>/JPY/.test(sym())?0.01:/XAU/.test(sym())?0.1:0.0001;
+const fx=v=>v==null?'—':v.toFixed(dec());
+const tstr=t=>{const d=new Date(t*1000);return String(d.getUTCDate()).padStart(2,'0')+'/'+String(d.getUTCMonth()+1).padStart(2,'0')+' '+String(d.getUTCHours()).padStart(2,'0')+':'+String(d.getUTCMinutes()).padStart(2,'0')};
+
+// ---------- indicadores ----------
+function ema(src,n){const o=Array(src.length).fill(null),k=2/(n+1);let s=0,c=0,p=null;for(let i=0;i<src.length;i++){const v=src[i];if(p==null){s+=v;if(++c===n){p=s/n;o[i]=p}}else{p=v*k+p*(1-k);o[i]=p}}return o}
+function rma(src,n){const o=Array(src.length).fill(null);let s=0,c=0,p=null;for(let i=0;i<src.length;i++){const v=src[i];if(v==null)continue;if(p==null){s+=v;if(++c===n){p=s/n;o[i]=p}}else{p=(p*(n-1)+v)/n;o[i]=p}}return o}
+function rsi(c,n){const g=[null],l=[null];for(let i=1;i<c.length;i++){const d=c[i]-c[i-1];g.push(Math.max(d,0));l.push(Math.max(-d,0))}const ag=rma(g,n),al=rma(l,n);return ag.map((a,i)=>a==null||al[i]==null?null:al[i]===0?100:100-100/(1+a/al[i]))}
+function atr(b,n){const tr=b.map((x,i)=>i?Math.max(x.high-x.low,Math.abs(x.high-b[i-1].close),Math.abs(x.low-b[i-1].close)):x.high-x.low);return rma(tr,n)}
+function inSess(t,P){if(!P.useSess)return true;const d=new Date(t*1000),m=d.getUTCHours()*60+d.getUTCMinutes();return P.s0<=P.s1?(m>=P.s0&&m<P.s1):(m>=P.s0||m<P.s1)}
+
+// ---------- estratégia (igual ao indicador do TradingView) ----------
+function run(b,P,n){
+  const c=b.map(x=>x.close),F=ema(c,P.fast),L=ema(c,P.slow),T=ema(c,P.trend),R=rsi(c,P.rsiLen),A=atr(b,P.atrLen);
+  const trades=[];let cur=null;
+  for(let i=1;i<n;i++){
+    if([F[i],L[i],F[i-1],L[i-1],T[i],R[i],A[i]].some(v=>v==null))continue;
+    const up=F[i]>L[i]&&F[i-1]<=L[i-1],dn=F[i]<L[i]&&F[i-1]>=L[i-1],x=b[i];
+    if(cur){
+      const d=cur.dir,hitSL=d>0?x.low<=cur.sl:x.high>=cur.sl,hitTP=d>0?x.high>=cur.tp:x.low<=cur.tp,rev=P.exitRev&&(d>0?dn:up);
+      const why=hitSL?'Stop':hitTP?'Alvo':rev?'Médias viraram':null;
+      if(why){const px=why==='Stop'?cur.sl:why==='Alvo'?cur.tp:x.close;Object.assign(cur,{xi:i,xt:x.time,xp:px,why,pips:(px-cur.entry)*d/pip()});trades.push(cur);cur=null}
+    }
+    if(!cur&&inSess(x.time,P)){
+      const r=A[i]*P.slm;
+      if(up&&x.close>T[i]&&R[i]>P.rsiLvl)cur={dir:1,i,t:x.time,entry:x.close,sl:x.close-r,tp:x.close+r*P.rr};
+      else if(dn&&x.close<T[i]&&R[i]<P.rsiLvl)cur={dir:-1,i,t:x.time,entry:x.close,sl:x.close+r,tp:x.close-r*P.rr};
+    }
+  }
+  return{F,L,T,trades,open:cur};
+}
+
+// ---------- dados de exemplo ----------
+function sample(){
+  let seed=20261218;const rnd=()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+  const base={'EUR/USD':1.085,'GBP/USD':1.27,'USD/JPY':151.2,'AUD/USD':0.655,'USD/CAD':1.36,'GBP/JPY':192.4,'XAU/USD':2650}[sym()]||1.085;
+  const step={'1min':60,'5min':300,'15min':900,'1h':3600}[$('tf').value];
+  const now=new Date(),end=Date.UTC(now.getFullYear(),now.getMonth(),now.getDate(),now.getHours(),0)/1000;
+  const N=700,vol=base*0.00022*Math.sqrt(step/300);let p=base,drift=0,out=[];
+  for(let k=0;k<N;k++){
+    if(k%70===0)drift=(rnd()-0.5)*vol*0.5;
+    const o=p,cl=o+drift+(rnd()-0.5)*vol*2;
+    const h=Math.max(o,cl)+rnd()*vol*0.8,l=Math.min(o,cl)-rnd()*vol*0.8;
+    out.push({time:end-(N-k)*step,open:o,high:h,low:l,close:cl});p=cl;
+  }
+  return out;
+}
+
+// ---------- preços ao vivo (Twelve Data) ----------
+async function live(){
+  const key=$('apikey').value.trim();
+  if(!key){$('liveBox').open=true;$('apikey').focus();msg('Cole sua chave da Twelve Data para buscar preços ao vivo.',SELL);return}
+  try{localStorage.setItem('ear_key',key)}catch(e){}
+  $('srcTag').textContent='Buscando preços…';
+  try{
+    const u='https://api.twelvedata.com/time_series?symbol='+encodeURIComponent(sym())+'&interval='+$('tf').value+'&outputsize=800&timezone=America/Sao_Paulo&apikey='+encodeURIComponent(key);
+    const j=await (await fetch(u)).json();
+    if(j.status!=='ok')throw new Error(j.message||'resposta inválida');
+    const bars=j.values.map(v=>({time:wall(v.datetime),open:+v.open,high:+v.high,low:+v.low,close:+v.close})).reverse();
+    const changed=S.src!=='live';S.src='live';load(bars,changed);
+  }catch(e){
+    $('srcTag').textContent='';
+    msg('Não consegui buscar os preços. '+(location.hostname.endsWith('claude.ai')||/claudeusercontent|claude/.test(location.hostname)?'Dentro do Claude a página não acessa sites de cotação — use a versão hospedada.':String(e.message||e)),SELL);
+    $('auto').checked=false;setAuto();
+  }
+}
+function wall(s){const m=String(s).trim().match(/(\d{4})-(\d{2})-(\d{2})[ T]?(\d{2})?:?(\d{2})?/);if(m)return Date.UTC(+m[1],m[2]-1,+m[3],+(m[4]||0),+(m[5]||0))/1000;const n=+s;if(n)return(n>1e12?n/1000:n)-3*3600;return NaN}
+function msg(t,c){const b=$('banner');b.textContent=t;b.style.background=c;b.style.display='block';clearTimeout(msg.h);msg.h=setTimeout(()=>b.style.display='none',9000)}
+function setAuto(){clearInterval(timer);if($('auto').checked){if(S.src!=='live')live();timer=setInterval(live,60000)}}
+
+// ---------- CSV ----------
+$('csv').addEventListener('change',async e=>{
+  const f=e.target.files[0];if(!f)return;
+  const lines=(await f.text()).split(/\r?\n/).filter(Boolean);
+  const sep=lines[0].includes(';')?';':lines[0].includes('\t')?'\t':',';
+  const bars=[];
+  for(const ln of lines){const p=ln.split(sep).map(s=>s.trim().replace(/"/g,''));
+    let t,o,h,l,c;
+    if(p.length>=6&&/^\d{4}[.\-/]\d{2}[.\-/]\d{2}$/.test(p[0])&&/:/.test(p[1])){t=wall(p[0].replace(/[./]/g,'-')+' '+p[1]);[o,h,l,c]=p.slice(2,6).map(Number)}
+    else{t=wall(p[0].replace(/[./]/g,'-'));[o,h,l,c]=p.slice(1,5).map(Number)}
+    if(isFinite(t)&&[o,h,l,c].every(isFinite))bars.push({time:t,open:o,high:h,low:l,close:c});
+  }
+  bars.sort((a,b)=>a.time-b.time);
+  const uniq=bars.filter((b,i)=>!i||b.time!==bars[i-1].time);
+  if(uniq.length<50){msg('Não reconheci o arquivo. Precisa de pelo menos 50 candles com data, abertura, máxima, mínima e fechamento.',SELL);return}
+  S.src='csv';load(uniq,true);
+});
+
+// ---------- gráfico ----------
+function initChart(){
+  $('loadMsg').remove();
+  chart=LightweightCharts.createChart($('chart'),{autoSize:true,layout:{background:{color:'#e9ecef'},textColor:'#222',fontFamily:'Libre Franklin, sans-serif'},grid:{vertLines:{color:'#d8dce1'},horzLines:{color:'#d8dce1'}},timeScale:{timeVisible:true,secondsVisible:false,borderColor:'#b9bec4',rightOffset:6},rightPriceScale:{borderColor:'#b9bec4'}});
+  cs=chart.addCandlestickSeries({upColor:'#ffffff',downColor:'#111111',borderUpColor:'#111111',borderDownColor:'#111111',wickUpColor:'#111111',wickDownColor:'#111111',priceLineColor:'#555'});
+  const ln=(color,w)=>chart.addLineSeries({color,lineWidth:w,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
+  lF=ln('#1e88e5',1);lL=ln('#f57c00',1);lT=ln('#555555',2);
+}
+let lL;
+function load(bars,fresh){S.bars=bars;if(fresh)S.fitDone=false;render()}
+
+function render(){
+  const b=S.bars;if(!b.length||!chart)return;
+  const P=params(),n=S.src==='live'?b.length-1:b.length,r=run(b,P,n),d=dec();
+  cs.applyOptions({priceFormat:{type:'price',precision:d,minMove:Math.pow(10,-d)}});
+  const all=r.open?[...r.trades,r.open]:r.trades,col=new Map(all.map(t=>[t.i,t.dir>0?BUY:SELL]));
+  cs.setData(b.map((x,i)=>{const c=col.get(i);return c?{...x,color:c,borderColor:c,wickColor:c}:x}));
+  const line=a=>b.map((x,i)=>a[i]==null?null:{time:x.time,value:a[i]}).filter(Boolean);
+  lF.setData(line(r.F));lL.setData(line(r.L));lT.setData(line(r.T));
+  const mk=[];
+  for(const t of all){
+    mk.push(t.dir>0?{time:t.t,position:'belowBar',color:BUY,shape:'arrowUp',text:'COMPRA'}:{time:t.t,position:'aboveBar',color:SELL,shape:'arrowDown',text:'VENDA'});
+    if(t.xt)mk.push({time:t.xt,position:t.dir>0?'aboveBar':'belowBar',color:t.why==='Alvo'?BUY:t.why==='Stop'?SELL:'#e65100',shape:'circle',text:t.why==='Alvo'?'ALVO ✓':t.why==='Stop'?'STOP ✗':'SAÍDA'});
+  }
+  mk.sort((a,b)=>a.time-b.time);cs.setMarkers(mk);
+  pls.forEach(p=>cs.removePriceLine(p));pls=[];
+  const o=r.open;
+  if(o){pls=[cs.createPriceLine({price:o.entry,color:'#333',lineWidth:1,lineStyle:2,title:'Entrada'}),cs.createPriceLine({price:o.sl,color:SELL,lineWidth:2,lineStyle:0,title:'Stop'}),cs.createPriceLine({price:o.tp,color:BUY,lineWidth:2,lineStyle:0,title:'Alvo'})]}
+  if(!S.fitDone){chart.timeScale().setVisibleLogicalRange({from:Math.max(b.length-160,0),to:b.length+6});S.fitDone=true}
+
+  // painel
+  const last=b[b.length-1],tr=r.T[b.length-1];
+  $('trendTxt').textContent=sym()+' · '+(tr==null?'tendência indefinida':last.close>tr?'tendência de ALTA (acima da EMA '+P.trend+')':'tendência de BAIXA (abaixo da EMA '+P.trend+')')+' · horário '+(inSess(last.time,P)?'aberto':'fechado');
+  const st=$('status');
+  if(o){st.textContent=(o.dir>0?'COMPRA ATIVA':'VENDA ATIVA')+' desde '+tstr(o.t).slice(6);st.style.color=o.dir>0?BUY:SELL;$('kE').textContent=fx(o.entry);$('kS').textContent=fx(o.sl);$('kT').textContent=fx(o.tp);
+    const now=(last.close-o.entry)*o.dir/pip();$('hint').textContent='Agora: '+(now>=0?'+':'')+now.toFixed(1)+' pips. Stop a '+(Math.abs(o.entry-o.sl)/pip()).toFixed(1)+' pips, alvo a '+(Math.abs(o.tp-o.entry)/pip()).toFixed(1)+' pips da entrada.'}
+  else{st.textContent='AGUARDANDO SINAL';st.style.color='';['kE','kS','kT'].forEach(k=>$(k).textContent='—');$('hint').textContent=tr!=null&&last.close>tr?'Só compras: espere a EMA rápida cruzar acima da lenta.':'Só vendas: espere a EMA rápida cruzar abaixo da lenta.'}
+
+  // estatísticas
+  const w=r.trades.filter(t=>t.pips>0).length,L=r.trades.length-w,tot=r.trades.reduce((s,t)=>s+t.pips,0);
+  $('sN').textContent=r.trades.length;$('sWL').textContent=w+' / '+L;
+  $('sR').textContent=r.trades.length?Math.round(w/r.trades.length*100)+'%':'—';$('rateBar').style.width=(r.trades.length?w/r.trades.length*100:0)+'%';
+  $('sP').textContent=(tot>=0?'+':'')+tot.toFixed(1);$('sP').style.color=tot>=0?BUY:SELL;
+
+  // tabela
+  $('rows').innerHTML=all.slice(-15).reverse().map(t=>'<tr><td>'+tstr(t.t)+'</td><td class="tag" style="color:'+(t.dir>0?BUY:SELL)+'">'+(t.dir>0?'▲ Compra':'▼ Venda')+'</td><td>'+fx(t.entry)+'</td><td>'+(t.xt?fx(t.xp)+' ('+tstr(t.xt).slice(6)+')':'em aberto')+'</td><td>'+(t.why||'—')+'</td><td style="font-weight:800;color:'+(t.pips==null?'inherit':t.pips>=0?BUY:SELL)+'">'+(t.pips==null?'—':(t.pips>=0?'+':'')+t.pips.toFixed(1))+'</td></tr>').join('')||'<tr><td colspan="6">Nenhum sinal nesse período.</td></tr>';
+
+  // aviso de sinal novo (ao vivo)
+  const key=all.length?all[all.length-1].t+':'+all[all.length-1].dir:null;
+  if(S.src==='live'&&S.lastSig&&key&&key!==S.lastSig&&o&&o.t===all[all.length-1].t){msg('NOVO SINAL DE '+(o.dir>0?'COMPRA':'VENDA')+' em '+sym()+' a '+fx(o.entry),o.dir>0?BUY:SELL);beep()}
+  S.lastSig=key;
+  $('srcTag').textContent=S.src==='live'?'Ao vivo · atualizado '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):S.src==='csv'?'Dados do seu arquivo':'Dados de exemplo';
+  $('sampleNote').style.display=S.src==='sample'?'block':'none';
+}
+let ac;function beep(){try{ac=ac||new AudioContext();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=880;g.gain.value=.15;o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+.35)}catch(e){}}
+
+// ---------- eventos ----------
+$('btnSample').addEventListener('click',()=>{S.src='sample';$('auto').checked=false;setAuto();load(sample(),true)});
+$('btnLive').addEventListener('click',()=>{try{ac=ac||new AudioContext()}catch(e){}live()});
+$('btnKey').addEventListener('click',()=>{try{ac=ac||new AudioContext()}catch(e){}live()});
+$('auto').addEventListener('change',setAuto);
+for(const id of['sym','tf'])$(id).addEventListener('change',()=>{S.lastSig=null;if(S.src==='live')live();else if(S.src==='sample')load(sample(),true);else render()});
+document.querySelectorAll('#cfg input').forEach(e=>e.addEventListener('input',render));
+document.querySelectorAll('#cfg input[type=checkbox]').forEach(e=>e.addEventListener('change',render));
+try{const k=localStorage.getItem('ear_key');if(k)$('apikey').value=k}catch(e){}
+
+if(window.LightweightCharts){initChart();load(sample(),true)}else{$('loadMsg').textContent='Não foi possível carregar o gráfico. Verifique a internet e recarregue.'}
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
