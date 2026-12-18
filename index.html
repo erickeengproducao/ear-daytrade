@@ -139,9 +139,11 @@ summary{cursor:pointer;font-weight:800;font-size:18px;min-height:44px;display:fl
     <label>Período ATR<input id="atrLen" type="number" min="1" value="14"></label>
     <label>Stop = ATR ×<input id="slm" type="number" step="0.1" min="0.1" value="1.5"></label>
     <label>Alvo = risco × (0 = sem alvo)<input id="rr" type="number" step="0.1" min="0" value="2"></label>
+    <label style="display:flex;gap:8px;align-items:center"><input id="trail" type="checkbox" checked style="min-height:auto">Stop móvel (segue o preço e deixa o lucro correr)</label>
+    <label>Não entrar se o preço estiver a mais de (×ATR da média lenta, 0 = desl.)<input id="stretch" type="number" step="0.5" min="0" value="2"></label>
     <label>RSI fundo (sobrevenda)<input id="os" type="number" value="30"></label>
     <label>RSI topo (sobrecompra)<input id="ob" type="number" value="70"></label>
-    <label style="display:flex;gap:8px;align-items:center"><input id="rsiExit" type="checkbox" checked style="min-height:auto">Sair quando o RSI chegar no topo/fundo</label>
+    <label style="display:flex;gap:8px;align-items:center"><input id="rsiExit" type="checkbox" style="min-height:auto">Sair quando o RSI chegar no topo/fundo</label>
     <label style="display:flex;gap:8px;align-items:center"><input id="useMacd" type="checkbox" style="min-height:auto">MACD a favor (linha acima/abaixo do sinal)</label>
     <label style="display:flex;gap:8px;align-items:center"><input id="useDi" type="checkbox" style="min-height:auto">DI+ / DI− a favor</label>
     <label style="display:flex;gap:8px;align-items:center"><input id="useVol" type="checkbox" style="min-height:auto">Volume acima da média de 20</label>
@@ -188,7 +190,7 @@ const S={src:'sample',bars:[],lastSig:null,fitDone:false,cache:{}};
 let chart,cs,lF,lS,lT,pls=[],timer=null;
 
 const num=id=>Math.max(+$(id).value||0,0);
-const params=()=>({fast:num('fast')||9,slow:num('slow')||21,trend:num('trend')||200,rsiLen:num('rsiLen')||14,rsiLvl:+$('rsiLvl').value||50,atrLen:num('atrLen')||14,slm:num('slm')||1.5,rr:isNaN(parseFloat($('rr').value))?2:Math.max(+$('rr').value,0),strat:$('strat').value,useMacd:$('useMacd').checked,useDi:$('useDi').checked,useVol:$('useVol').checked,volaMin:+$('volaMin').value||0,os:+$('os').value||30,ob:+$('ob').value||70,rsiExit:$('rsiExit').checked,adxMin:+$('adxMin').value||0,beAt:+$('beAt').value||0,cost:+$('cost').value||0,useSess:$('useSess').checked,useTrend:$('useTrend').checked,mode:$('mode').value,exitRev:$('exitRev').checked,s0:hm($('s0').value),s1:hm($('s1').value)});
+const params=()=>({fast:num('fast')||9,slow:num('slow')||21,trend:num('trend')||200,rsiLen:num('rsiLen')||14,rsiLvl:+$('rsiLvl').value||50,atrLen:num('atrLen')||14,slm:num('slm')||1.5,rr:isNaN(parseFloat($('rr').value))?2:Math.max(+$('rr').value,0),strat:$('strat').value,useMacd:$('useMacd').checked,useDi:$('useDi').checked,useVol:$('useVol').checked,volaMin:+$('volaMin').value||0,os:+$('os').value||30,ob:+$('ob').value||70,rsiExit:$('rsiExit').checked,trail:$('trail').checked,stretch:+$('stretch').value||0,adxMin:+$('adxMin').value||0,beAt:+$('beAt').value||0,cost:+$('cost').value||0,useSess:$('useSess').checked,useTrend:$('useTrend').checked,mode:$('mode').value,exitRev:$('exitRev').checked,s0:hm($('s0').value),s1:hm($('s1').value)});
 function hm(v){const[h,m]=(v||'0:0').split(':').map(Number);return h*60+m}
 const sym=()=>{let o=$('symOther').value.trim().toUpperCase();if(/^(USOIL|WTI|XTIUSD|OIL)$/.test(o))o='WTI/USD';return o?(o.includes('/')||o.length!==6?o:o.slice(0,3)+'/'+o.slice(3)):$('sym').value};
 const px=()=>S.bars.length?S.bars[S.bars.length-1].close:1;
@@ -230,11 +232,14 @@ function run(b,P,n){
     const goSell=RV?rSell(i):P.mode==='cross'?dn&&bear(i):bear(i)&&!bear(i-1);
     if(cur){
       const d=cur.dir,hitSL=d>0?x.low<=cur.sl:x.high>=cur.sl,hitTP=d>0?x.high>=cur.tp:x.low<=cur.tp,rev=P.exitRev&&(RV?(d>0?goSell:goBuy):(d>0?dn:up)),rx=P.rsiExit&&(d>0?R[i]>=P.ob:R[i]<=P.os);
-      const why=hitSL?(cur.be?'Stop no 0x0':'Stop'):hitTP?'Alvo':rx?'RSI no extremo':rev?(RV?'Sinal contrário':'Médias viraram'):null;
+      const why=hitSL?(cur.tr?'Stop móvel':cur.be?'Stop no 0x0':'Stop'):hitTP?'Alvo':rx?'RSI no extremo':rev?(RV?'Sinal contrário':'Médias viraram'):null;
       if(why){const px=hitSL?cur.sl:hitTP?cur.tp:x.close;Object.assign(cur,{xi:i,xt:x.time,xp:px,why,pips:(px-cur.entry)*d/pp-P.cost});trades.push(cur);cur=null}
-      else if(P.beAt>0&&!cur.be&&(d>0?x.high>=cur.entry+cur.risk*P.beAt:x.low<=cur.entry-cur.risk*P.beAt)){cur.sl=cur.entry;cur.be=true}
+      else{
+        if(P.beAt>0&&!cur.be&&(d>0?x.high>=cur.entry+cur.risk*P.beAt:x.low<=cur.entry-cur.risk*P.beAt)){cur.sl=cur.entry;cur.be=true}
+        if(P.trail){const ns=d>0?x.close-cur.risk:x.close+cur.risk;if(d>0?ns>cur.sl:ns<cur.sl){cur.sl=ns;cur.tr=true}}
+      }
     }
-    if(!cur&&inSess(x.time,P)){
+    if(!cur&&inSess(x.time,P)&&(!P.stretch||Math.abs(x.close-L[i])<=P.stretch*A[i])){
       const r=A[i]*P.slm;
       if(goBuy)cur={dir:1,i,t:x.time,entry:x.close,risk:r,sl:x.close-r,tp:P.rr>0?x.close+r*P.rr:Infinity};
       else if(goSell)cur={dir:-1,i,t:x.time,entry:x.close,risk:r,sl:x.close+r,tp:P.rr>0?x.close-r*P.rr:-Infinity};
@@ -252,7 +257,7 @@ async function optimize(){
   const pick=a=>a[Math.random()*a.length|0],seen0=new Set(),grid=[],hv=S.bars.some(x=>x.vol>0);
   const sp={rr:[0.5,0.75,1,1.5,2],rx:[0.5,1,2,0]};
   for(let k=0;k<60000&&grid.length<5000;k++){
-    const rv=Math.random()<0.25,rsiExit=Math.random()<0.5,g={strat:rv?'rev':'trend',useTrend:Math.random()<0.5,slm:pick([1,1.5,2,2.5]),rsiExit,rr:pick(rsiExit?sp.rx:sp.rr),beAt:pick([0,1]),useVol:hv&&Math.random()<0.5,volaMin:pick([0,0,0.8,1,1.2])};
+    const rv=Math.random()<0.25,rsiExit=Math.random()<0.5,g={strat:rv?'rev':'trend',useTrend:Math.random()<0.5,slm:pick([1,1.5,2,2.5]),rsiExit,rr:pick(rsiExit?sp.rx:sp.rr),beAt:pick([0,1]),trail:Math.random()<0.5,stretch:pick([0,1,1.5,2,3]),useVol:hv&&Math.random()<0.5,volaMin:pick([0,0,0.8,1,1.2])};
     if(rv){const[os,ob]=pick([[30,70],[25,75],[20,80]]);Object.assign(g,{os,ob,useMacd:false,useDi:false,adxMin:0})}
     else{const[fast,slow]=pick([[5,13],[9,21],[12,26],[20,50]]);Object.assign(g,{fast,slow,mode:pick(['align','cross']),adxMin:pick([0,20,25,30]),useMacd:Math.random()<0.5,useDi:Math.random()<0.5})}
     const key=JSON.stringify(g);if(!seen0.has(key)){seen0.add(key);grid.push(g)}
@@ -271,10 +276,10 @@ async function optimize(){
   const seen=new Set();S.opt=res.filter(r=>{const k=[r.tr.n,r.tr.w,r.te.n,r.te.w,r.all.pips.toFixed(2)].join();return!seen.has(k)&&seen.add(k)}).slice(0,10);
   const pc=v=>Math.round(v*100)+'%',sg=v=>(v>=0?'+':'')+v.toFixed(1);
   const top=res.slice(0,40),fr=f=>Math.round(top.filter(f).length/top.length*100)+'%',cur=stats(run(b,base,n).trades);
-  $('optOut').innerHTML='<p><b>Sua configuração atual:</b> '+pc(cur.rate)+' de acerto em '+cur.n+' operações ('+sg(cur.pips)+' pips).</p><p class="small"><b>Quanto cada item aparece nas 40 melhores:</b> reversão '+fr(r=>r.P.strat==='rev')+' · MACD '+fr(r=>r.P.useMacd)+' · DI+/DI− '+fr(r=>r.P.useDi)+' · ADX '+fr(r=>r.P.adxMin>0)+' · volume '+fr(r=>r.P.useVol)+' · volatilidade '+fr(r=>r.P.volaMin>0)+' · filtro EMA 200 '+fr(r=>r.P.useTrend)+' · saída no RSI '+fr(r=>r.P.rsiExit)+'</p>'+'<p class="small">Testei '+grid.length+' combinações sorteadas e mostro as 10 melhores sem repetir resultado. A escolha usa os primeiros 70% do gráfico (treino); a coluna "Teste" mostra como a mesma combinação foi nos 30% finais, que ela não viu. Confie mais em quem vai bem nos dois.</p><div class="scroll"><table><thead><tr><th>Configuração</th><th>Acerto treino</th><th>Acerto teste</th><th>Ops</th><th>Pips</th><th>Fator lucro</th><th></th></tr></thead><tbody>'+
-    S.opt.map((r,k)=>{const P=r.P;return'<tr><td>'+(P.strat==='rev'?'Reversão RSI '+P.os+'/'+P.ob+(P.useTrend?' a favor da tend.':''):'EMA '+P.fast+'/'+P.slow+(P.useTrend?' + tend.':'')+(P.adxMin?' · ADX≥'+P.adxMin:'')+(P.useMacd?' · MACD':'')+(P.useDi?' · DI':''))+(P.useVol?' · volume':'')+(P.volaMin?' · volat.≥'+P.volaMin:'')+' · stop '+P.slm+'×ATR · '+(P.rr?'alvo '+P.rr+'×':'sem alvo fixo')+(P.rsiExit?' · sai no RSI':'')+(P.beAt?' · 0x0 em '+P.beAt+'R':'')+(P.strat!=='rev'&&P.mode==='cross'?' · cruzamento':'')+'</td><td>'+pc(r.tr.rate)+'</td><td style="font-weight:800;color:'+(r.te.pips>=0?BUY:SELL)+'">'+pc(r.te.rate)+' ('+sg(r.te.pips)+')</td><td>'+r.all.n+'</td><td>'+sg(r.all.pips)+'</td><td>'+r.all.pf.toFixed(2)+'</td><td><button type="button" data-k="'+k+'">Usar</button></td></tr>'}).join('')+'</tbody></table></div>';
+  $('optOut').innerHTML='<p><b>Sua configuração atual:</b> '+pc(cur.rate)+' de acerto em '+cur.n+' operações ('+sg(cur.pips)+' pips).</p><p class="small"><b>Quanto cada item aparece nas 40 melhores:</b> reversão '+fr(r=>r.P.strat==='rev')+' · MACD '+fr(r=>r.P.useMacd)+' · DI+/DI− '+fr(r=>r.P.useDi)+' · ADX '+fr(r=>r.P.adxMin>0)+' · volume '+fr(r=>r.P.useVol)+' · volatilidade '+fr(r=>r.P.volaMin>0)+' · filtro EMA 200 '+fr(r=>r.P.useTrend)+' · saída no RSI '+fr(r=>r.P.rsiExit)+' · stop móvel '+fr(r=>r.P.trail)+' · filtro de esticado '+fr(r=>r.P.stretch>0)+'</p>'+'<p class="small">Testei '+grid.length+' combinações sorteadas e mostro as 10 melhores sem repetir resultado. A escolha usa os primeiros 70% do gráfico (treino); a coluna "Teste" mostra como a mesma combinação foi nos 30% finais, que ela não viu. Confie mais em quem vai bem nos dois.</p><div class="scroll"><table><thead><tr><th>Configuração</th><th>Acerto treino</th><th>Acerto teste</th><th>Ops</th><th>Pips</th><th>Fator lucro</th><th></th></tr></thead><tbody>'+
+    S.opt.map((r,k)=>{const P=r.P;return'<tr><td>'+(P.strat==='rev'?'Reversão RSI '+P.os+'/'+P.ob+(P.useTrend?' a favor da tend.':''):'EMA '+P.fast+'/'+P.slow+(P.useTrend?' + tend.':'')+(P.adxMin?' · ADX≥'+P.adxMin:'')+(P.useMacd?' · MACD':'')+(P.useDi?' · DI':''))+(P.useVol?' · volume':'')+(P.volaMin?' · volat.≥'+P.volaMin:'')+' · stop '+P.slm+'×ATR · '+(P.rr?'alvo '+P.rr+'×':'sem alvo fixo')+(P.rsiExit?' · sai no RSI':'')+(P.trail?' · stop móvel':'')+(P.stretch?' · máx. '+P.stretch+'×ATR da média':'')+(P.beAt?' · 0x0 em '+P.beAt+'R':'')+(P.strat!=='rev'&&P.mode==='cross'?' · cruzamento':'')+'</td><td>'+pc(r.tr.rate)+'</td><td style="font-weight:800;color:'+(r.te.pips>=0?BUY:SELL)+'">'+pc(r.te.rate)+' ('+sg(r.te.pips)+')</td><td>'+r.all.n+'</td><td>'+sg(r.all.pips)+'</td><td>'+r.all.pf.toFixed(2)+'</td><td><button type="button" data-k="'+k+'">Usar</button></td></tr>'}).join('')+'</tbody></table></div>';
 }
-function applyOpt(P){$('strat').value=P.strat;if(P.strat==='rev'){$('os').value=P.os;$('ob').value=P.ob}else{$('fast').value=P.fast;$('slow').value=P.slow;$('mode').value=P.mode;$('adxMin').value=P.adxMin}$('useTrend').checked=P.useTrend;$('rsiExit').checked=P.rsiExit;$('useMacd').checked=!!P.useMacd;$('useDi').checked=!!P.useDi;$('useVol').checked=!!P.useVol;$('volaMin').value=P.volaMin||0;if(P.strat==='rev')$('adxMin').value=0;$('slm').value=P.slm;$('rr').value=P.rr;$('beAt').value=P.beAt;render();$('chartWrap').scrollIntoView({behavior:'smooth'})}
+function applyOpt(P){$('strat').value=P.strat;if(P.strat==='rev'){$('os').value=P.os;$('ob').value=P.ob}else{$('fast').value=P.fast;$('slow').value=P.slow;$('mode').value=P.mode;$('adxMin').value=P.adxMin}$('useTrend').checked=P.useTrend;$('rsiExit').checked=P.rsiExit;$('trail').checked=!!P.trail;$('stretch').value=P.stretch||0;$('useMacd').checked=!!P.useMacd;$('useDi').checked=!!P.useDi;$('useVol').checked=!!P.useVol;$('volaMin').value=P.volaMin||0;if(P.strat==='rev')$('adxMin').value=0;$('slm').value=P.slm;$('rr').value=P.rr;$('beAt').value=P.beAt;render();$('chartWrap').scrollIntoView({behavior:'smooth'})}
 
 // ---------- dados de exemplo ----------
 function sample(){
@@ -371,7 +376,7 @@ function render(){
   const mk=[];
   for(const t of all){
     mk.push(t.dir>0?{time:t.t,position:'belowBar',color:BUY,shape:'arrowUp',text:'COMPRA'}:{time:t.t,position:'aboveBar',color:SELL,shape:'arrowDown',text:'VENDA'});
-    if(t.xt)mk.push({time:t.xt,position:t.dir>0?'aboveBar':'belowBar',color:t.why==='Alvo'?BUY:t.why==='Stop'?SELL:t.why==='Stop no 0x0'?'#555':'#e65100',shape:'circle',text:t.why==='Alvo'?'ALVO ✓':t.why==='Stop'?'STOP ✗':t.why==='Stop no 0x0'?'0x0':t.why==='RSI no extremo'?(t.pips>=0?'SAÍDA ✓':'SAÍDA'):'SAÍDA'});
+    if(t.xt)mk.push({time:t.xt,position:t.dir>0?'aboveBar':'belowBar',color:t.why==='Alvo'||(t.why==='Stop móvel'&&t.pips>=0)?BUY:t.why==='Stop'||t.why==='Stop móvel'?SELL:t.why==='Stop no 0x0'?'#555':'#e65100',shape:'circle',text:t.why==='Alvo'?'ALVO ✓':t.why==='Stop'?'STOP ✗':t.why==='Stop no 0x0'?'0x0':t.why==='Stop móvel'?(t.pips>=0?'SAÍDA ✓':'STOP ✗'):t.why==='RSI no extremo'?(t.pips>=0?'SAÍDA ✓':'SAÍDA'):'SAÍDA'});
   }
   mk.sort((a,b)=>a.time-b.time);cs.setMarkers(mk);
   pls.forEach(p=>cs.removePriceLine(p));pls=[];
