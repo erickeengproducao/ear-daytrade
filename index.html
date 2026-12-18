@@ -152,7 +152,7 @@ summary{cursor:pointer;font-weight:800;font-size:18px;min-height:44px;display:fl
 
 <section class="card" style="margin-top:14px">
   <h2>Otimizar com os dados do gráfico</h2>
-  <p class="small">Testa 1.920 combinações de médias, filtros, stop e alvo nos candles carregados e mostra as que mais acertam. Use com preços ao vivo para o resultado valer.</p>
+  <p class="small">Testa 3.840 combinações de médias, filtros, stop e alvo nos candles carregados e mostra as que mais acertam. Use com preços ao vivo para o resultado valer.</p>
   <button id="btnOpt" type="button" class="pri">Otimizar agora</button>
   <div id="optOut" style="margin-top:12px"></div>
 </section>
@@ -238,10 +238,13 @@ function optimize(){
     if(tr.n>=8&&te.n>=3&&tr.pips>0)res.push({P,tr,te,all:stats(t)});
   }
   if(!res.length){$('optOut').textContent='Nenhuma combinação deu lucro nesse período. Tente outro ativo, outro tempo gráfico ou mais dados.';return}
-  res.sort((a,b)=>b.tr.rate-a.tr.rate||b.tr.pf-a.tr.pf);
-  S.opt=res.slice(0,10);
+  // ordena pelo acerto "garantido" (limite inferior de Wilson): poucas operações valem menos
+  const wil=(w,n,z=1.28)=>n?(w/n+z*z/(2*n)-z*Math.sqrt(w/n*(1-w/n)/n+z*z/(4*n*n)))/(1+z*z/n):0;
+  res.forEach(r=>r.score=wil(r.tr.w,r.tr.n));
+  res.sort((a,b)=>b.score-a.score||b.tr.pf-a.tr.pf);
+  const seen=new Set();S.opt=res.filter(r=>{const k=[r.tr.n,r.tr.w,r.te.n,r.te.w,r.all.pips.toFixed(2)].join();return!seen.has(k)&&seen.add(k)}).slice(0,10);
   const pc=v=>Math.round(v*100)+'%',sg=v=>(v>=0?'+':'')+v.toFixed(1);
-  $('optOut').innerHTML='<p class="small">Testei '+(4*2*2*4*4*5*3)+' combinações. A escolha usa os primeiros 70% do gráfico (treino); a coluna "Teste" mostra como a mesma combinação foi nos 30% finais, que ela não viu. Confie mais em quem vai bem nos dois.</p><div class="scroll"><table><thead><tr><th>Configuração</th><th>Acerto treino</th><th>Acerto teste</th><th>Ops</th><th>Pips</th><th>Fator lucro</th><th></th></tr></thead><tbody>'+
+  $('optOut').innerHTML='<p class="small">Testei 3.840 combinações e mostro as 10 melhores sem repetir resultado. A escolha usa os primeiros 70% do gráfico (treino); a coluna "Teste" mostra como a mesma combinação foi nos 30% finais, que ela não viu. Confie mais em quem vai bem nos dois.</p><div class="scroll"><table><thead><tr><th>Configuração</th><th>Acerto treino</th><th>Acerto teste</th><th>Ops</th><th>Pips</th><th>Fator lucro</th><th></th></tr></thead><tbody>'+
     S.opt.map((r,k)=>{const P=r.P;return'<tr><td>EMA '+P.fast+'/'+P.slow+(P.useTrend?' + tend.':'')+(P.adxMin?' · ADX≥'+P.adxMin:'')+' · stop '+P.slm+'×ATR · alvo '+P.rr+'×'+(P.beAt?' · 0x0 em '+P.beAt+'R':'')+(P.mode==='cross'?' · cruzamento':'')+'</td><td>'+pc(r.tr.rate)+'</td><td style="font-weight:800;color:'+(r.te.pips>=0?BUY:SELL)+'">'+pc(r.te.rate)+' ('+sg(r.te.pips)+')</td><td>'+r.all.n+'</td><td>'+sg(r.all.pips)+'</td><td>'+r.all.pf.toFixed(2)+'</td><td><button type="button" data-k="'+k+'">Usar</button></td></tr>'}).join('')+'</tbody></table></div>';
 }
 function applyOpt(P){$('fast').value=P.fast;$('slow').value=P.slow;$('mode').value=P.mode;$('useTrend').checked=P.useTrend;$('adxMin').value=P.adxMin;$('slm').value=P.slm;$('rr').value=P.rr;$('beAt').value=P.beAt;render();$('chartWrap').scrollIntoView({behavior:'smooth'})}
@@ -270,8 +273,13 @@ async function live(){
     $('srcTag').textContent='Buscando preços…';
     try{
       const iv={'1min':'1m','5min':'5m','15min':'15m','1h':'1h'}[$('tf').value];
-      const j=await (await fetch('https://data-api.binance.vision/api/v3/klines?symbol='+cb+'&interval='+iv+'&limit=1000')).json();
-      if(!Array.isArray(j))throw new Error(j.msg||'resposta inválida');
+      let j=[],end='';
+      for(let k=0;k<3;k++){
+        const part=await (await fetch('https://data-api.binance.vision/api/v3/klines?symbol='+cb+'&interval='+iv+'&limit=1000'+end)).json();
+        if(!Array.isArray(part))throw new Error(part.msg||'resposta inválida');
+        if(!part.length)break;
+        j=part.concat(j);end='&endTime='+(part[0][0]-1);
+      }
       const changed=S.src!=='live';S.src='live';load(j.map(k=>({time:k[0]/1000-3*3600,open:+k[1],high:+k[2],low:+k[3],close:+k[4]})),changed);
     }catch(e){$('srcTag').textContent='';msg('Não consegui buscar os preços de cripto: '+(e.message||e),SELL)}
     return;
